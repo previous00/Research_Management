@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --version)",
+      "Bash(where python *)",
+      "Bash(where python3 *)",
+      "Bash(py --version)",
+      "Bash(where py *)",
+      "Bash(py -3 -m venv venv)",
+      "Bash(./venv/Scripts/pip install *)",
+      "Bash(./venv/Scripts/python backend/app.py)",
+      "Bash(curl -s http://127.0.0.1:5000/api/equipment)",
+      "Bash(curl *)",
+      "Bash(taskkill //F //IM python.exe)",
+      "Bash(../venv/Scripts/python app.py)",
+      "Bash(../venv/Scripts/python -c ' *)"
+    ]
+  }
+}

@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>高校实验室设备预约与管理系统</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div id="app">
+        <!-- 导航栏 -->
+        <nav class="navbar" v-if="isLoggedIn">
+            <div class="nav-brand">实验室设备管理系统</div>
+            <div class="nav-links">
+                <a href="#" @click.prevent="currentView='equipment'" :class="{active: currentView==='equipment'}">设备列表</a>
+                <a href="#" @click.prevent="currentView='reservations'" :class="{active: currentView==='reservations'}" v-if="user.role!=='admin'">我的预约</a>
+                <a href="#" @click.prevent="currentView='approval'" :class="{active: currentView==='approval'}" v-if="user.role==='admin'">预约审批</a>
+                <a href="#" @click.prevent="currentView='admin'" :class="{active: currentView==='admin'}" v-if="user.role==='admin'">设备管理</a>
+                <span class="nav-user">{{ user.username }} ({{ user.role === 'admin' ? '管理员' : '普通用户' }})</span>
+                <a href="#" @click.prevent="logout" class="btn-logout">退出</a>
+            </div>
+        </nav>
+
+        <!-- 登录/注册页 -->
+        <div class="auth-container" v-if="!isLoggedIn">
+            <div class="auth-card">
+                <h1>高校实验室设备预约与管理系统</h1>
+                <div class="auth-tabs">
+                    <button :class="{active: authMode==='login'}" @click="authMode='login'">登录</button>
+                    <button :class="{active: authMode==='register'}" @click="authMode='register'">注册</button>
+                </div>
+
+                <form @submit.prevent="authMode==='login' ? handleLogin() : handleRegister()">
+                    <div class="form-group">
+                        <label>用户名</label>
+                        <input type="text" v-model="authForm.username" placeholder="请输入用户名" required>
+                    </div>
+                    <div class="form-group">
+                        <label>密码</label>
+                        <input type="password" v-model="authForm.password" placeholder="请输入密码" required>
+                    </div>
+                    <div class="form-group" v-if="authMode==='register'">
+                        <label>确认密码</label>
+                        <input type="password" v-model="authForm.confirmPassword" placeholder="请再次输入密码" required>
+                    </div>
+                    <button type="submit" class="btn-primary btn-block">{{ authMode === 'login' ? '登录' : '注册' }}</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 设备列表页 -->
+        <div class="main-content" v-if="isLoggedIn && currentView==='equipment'">
+            <div class="page-header">
+                <h2>设备列表</h2>
+                <div class="search-bar">
+                    <input type="text" v-model="searchKeyword" placeholder="搜索设备名称..." @input="searchEquipment">
+                    <select v-model="searchType" @change="searchEquipment">
+                        <option value="">全部类型</option>
+                        <option v-for="t in equipmentTypes" :value="t">{{ t }}</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="equipment-grid">
+                <div class="equipment-card" v-for="eq in equipmentList" :key="eq.id" @click="viewEquipmentDetail(eq.id)">
+                    <div class="eq-header">
+                        <h3>{{ eq.name }}</h3>
+                        <span class="status-badge" :class="'status-' + eq.status">{{ statusText(eq.status) }}</span>
+                    </div>
+                    <div class="eq-info">
+                        <p><strong>类型：</strong>{{ eq.type }}</p>
+                        <p><strong>型号：</strong>{{ eq.model || '未填写' }}</p>
+                        <p><strong>位置：</strong>{{ eq.location || '未填写' }}</p>
+                    </div>
+                </div>
+            </div>
+            <p class="empty-tip" v-if="equipmentList.length === 0">暂无设备数据</p>
+        </div>
+
+        <!-- 设备详情弹窗 -->
+        <div class="modal-overlay" v-if="showDetailModal" @click.self="showDetailModal=false">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>设备详情</h3>
+                    <button class="modal-close" @click="showDetailModal=false">&times;</button>
+                </div>
+                <div class="detail-body" v-if="currentEquipment">
+                    <div class="detail-row"><label>设备名称：</label><span>{{ currentEquipment.name }}</span></div>
+                    <div class="detail-row"><label>设备类型：</label><span>{{ currentEquipment.type }}</span></div>
+                    <div class="detail-row"><label>设备型号：</label><span>{{ currentEquipment.model || '未填写' }}</span></div>
+                    <div class="detail-row"><label>存放位置：</label><span>{{ currentEquipment.location || '未填写' }}</span></div>
+                    <div class="detail-row"><label>设备状态：</label><span class="status-badge" :class="'status-' + currentEquipment.status">{{ statusText(currentEquipment.status) }}</span></div>
+                    <div class="detail-row"><label>设备描述：</label><span>{{ currentEquipment.description || '暂无描述' }}</span></div>
+                    <div class="detail-row"><label>录入时间：</label><span>{{ formatTime(currentEquipment.created_at) }}</span></div>
+                </div>
+
+                <div class="reservation-form" v-if="currentEquipment && currentEquipment.status === 'available' && user.role !== 'admin'">
+                    <h4>预约该设备</h4>
+                    <div class="form-group">
+                        <label>开始时间</label>
+                        <input type="datetime-local" ref="startTimeInput" v-model="reservationForm.start_time">
+                    </div>
+                    <div class="form-group">
+                        <label>结束时间</label>
+                        <input type="datetime-local" ref="endTimeInput" v-model="reservationForm.end_time">
+                    </div>
+                    <button class="btn-primary" @click="submitReservation">提交预约</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 我的预约页（普通用户） -->
+        <div class="main-content" v-if="isLoggedIn && currentView==='reservations' && user.role!=='admin'">
+            <div class="page-header">
+                <h2>我的预约</h2>
+            </div>
+            <table class="data-table" v-if="reservationList.length > 0">
+                <thead>
+                    <tr>
+                        <th>设备名称</th>
+                        <th>开始时间</th>
+                        <th>结束时间</th>
+                        <th>状态</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="r in reservationList" :key="r.id">
+                        <td>{{ r.equipment_name }}</td>
+                        <td>{{ formatTime(r.start_time) }}</td>
+                        <td>{{ formatTime(r.end_time) }}</td>
+                        <td><span class="status-badge" :class="'res-' + r.status">{{ reservationStatusText(r.status) }}</span></td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="empty-tip" v-else>暂无预约记录</p>
+        </div>
+
+        <!-- 预约审批页（管理员） -->
+        <div class="main-content" v-if="isLoggedIn && currentView==='approval' && user.role==='admin'">
+            <div class="page-header">
+                <h2>预约审批</h2>
+            </div>
+            <table class="data-table" v-if="reservationList.length > 0">
+                <thead>
+                    <tr>
+                        <th>设备名称</th>
+                        <th>预约用户</th>
+                        <th>开始时间</th>
+                        <th>结束时间</th>
+                        <th>状态</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="r in reservationList" :key="r.id">
+                        <td>{{ r.equipment_name }}</td>
+                        <td>{{ r.username }}</td>
+                        <td>{{ formatTime(r.start_time) }}</td>
+                        <td>{{ formatTime(r.end_time) }}</td>
+                        <td><span class="status-badge" :class="'res-' + r.status">{{ reservationStatusText(r.status) }}</span></td>
+                        <td>
+                            <button class="btn-sm btn-approve" @click="approveReservation(r.id)" v-if="r.status==='pending'">通过</button>
+                            <button class="btn-sm btn-reject" @click="rejectReservation(r.id)" v-if="r.status==='pending'">拒绝</button>
+                            <span v-if="r.status!=='pending'" class="text-muted">已处理</span>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="empty-tip" v-else>暂无预约申请</p>
+        </div>
+
+        <!-- 管理后台 -->
+        <div class="main-content" v-if="isLoggedIn && currentView==='admin' && user.role==='admin'">
+            <div class="page-header">
+                <h2>设备管理</h2>
+                <button class="btn-primary" @click="showAddModal=true">添加设备</button>
+            </div>
+
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>名称</th>
+                        <th>类型</th>
+                        <th>型号</th>
+                        <th>位置</th>
+                        <th>状态</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="eq in equipmentList" :key="eq.id">
+                        <td>{{ eq.id }}</td>
+                        <td>{{ eq.name }}</td>
+                        <td>{{ eq.type }}</td>
+                        <td>{{ eq.model }}</td>
+                        <td>{{ eq.location }}</td>
+                        <td>
+                            <select :value="eq.status" @change="changeEquipmentStatus(eq.id, $event.target.value)" class="status-select">
+                                <option value="available">可用</option>
+                                <option value="in_use">使用中</option>
+                                <option value="maintenance">维护中</option>
+                            </select>
+                        </td>
+                        <td>
+                            <button class="btn-sm btn-edit" @click="editEquipment(eq)">编辑</button>
+                            <button class="btn-sm btn-delete" @click="deleteEquipment(eq.id)">删除</button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- 添加/编辑设备弹窗 -->
+        <div class="modal-overlay" v-if="showAddModal" @click.self="closeEquipmentModal">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>{{ editingEquipment ? '编辑设备' : '添加设备' }}</h3>
+                    <button class="modal-close" @click="closeEquipmentModal">&times;</button>
+                </div>
+                <form @submit.prevent="saveEquipment">
+                    <div class="form-group">
+                        <label>设备名称 *</label>
+                        <input type="text" v-model="equipmentForm.name" required>
+                    </div>
+                    <div class="form-group">
+                        <label>设备类型 *</label>
+                        <input type="text" v-model="equipmentForm.type" required>
+                    </div>
+                    <div class="form-group">
+                        <label>设备型号</label>
+                        <input type="text" v-model="equipmentForm.model">
+                    </div>
+                    <div class="form-group">
+                        <label>存放位置</label>
+                        <input type="text" v-model="equipmentForm.location">
+                    </div>
+                    <div class="form-group">
+                        <label>设备描述</label>
+                        <textarea v-model="equipmentForm.description" rows="3"></textarea>
+                    </div>
+                    <button type="submit" class="btn-primary btn-block">保存</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 消息提示 -->
+        <div class="toast" v-if="toast.show" :class="toast.type">{{ toast.message }}</div>
+    </div>
+
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="js/api.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
