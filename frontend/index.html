@@ -97,12 +97,20 @@
                 <div class="reservation-form" v-if="currentEquipment && currentEquipment.status === 'available' && user.role !== 'admin'">
                     <h4>预约该设备</h4>
                     <div class="form-group">
-                        <label>开始时间</label>
-                        <input type="datetime-local" ref="startTimeInput" v-model="reservationForm.start_time">
+                        <label>开始时间 *</label>
+                        <input type="datetime-local" :value="reservationForm.start_time" @input="reservationForm.start_time = $event.target.value" @change="reservationForm.start_time = $event.target.value">
                     </div>
                     <div class="form-group">
-                        <label>结束时间</label>
-                        <input type="datetime-local" ref="endTimeInput" v-model="reservationForm.end_time">
+                        <label>结束时间 *</label>
+                        <input type="datetime-local" :value="reservationForm.end_time" @input="reservationForm.end_time = $event.target.value" @change="reservationForm.end_time = $event.target.value">
+                    </div>
+                    <div class="form-group">
+                        <label>预计时长（小时） *</label>
+                        <input type="number" v-model="reservationForm.duration" min="0.5" step="0.5" placeholder="请输入预计使用时长">
+                    </div>
+                    <div class="form-group">
+                        <label>使用目的 *</label>
+                        <textarea v-model="reservationForm.purpose" rows="3" placeholder="请填写使用目的"></textarea>
                     </div>
                     <button class="btn-primary" @click="submitReservation">提交预约</button>
                 </div>
@@ -113,6 +121,14 @@
         <div class="main-content" v-if="isLoggedIn && currentView==='reservations' && user.role!=='admin'">
             <div class="page-header">
                 <h2>我的预约</h2>
+                <div class="filter-bar">
+                    <select v-model="reservationStatusFilter" @change="loadReservations">
+                        <option value="">全部状态</option>
+                        <option value="pending">待审批</option>
+                        <option value="approved">已通过</option>
+                        <option value="rejected">已驳回</option>
+                    </select>
+                </div>
             </div>
             <table class="data-table" v-if="reservationList.length > 0">
                 <thead>
@@ -120,7 +136,10 @@
                         <th>设备名称</th>
                         <th>开始时间</th>
                         <th>结束时间</th>
+                        <th>时长(h)</th>
+                        <th>使用目的</th>
                         <th>状态</th>
+                        <th>审批意见</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -128,7 +147,10 @@
                         <td>{{ r.equipment_name }}</td>
                         <td>{{ formatTime(r.start_time) }}</td>
                         <td>{{ formatTime(r.end_time) }}</td>
+                        <td>{{ r.duration || '-' }}</td>
+                        <td class="purpose-cell">{{ r.purpose || '-' }}</td>
                         <td><span class="status-badge" :class="'res-' + r.status">{{ reservationStatusText(r.status) }}</span></td>
+                        <td>{{ r.reject_reason || '-' }}</td>
                     </tr>
                 </tbody>
             </table>
@@ -139,6 +161,14 @@
         <div class="main-content" v-if="isLoggedIn && currentView==='approval' && user.role==='admin'">
             <div class="page-header">
                 <h2>预约审批</h2>
+                <div class="filter-bar">
+                    <select v-model="reservationStatusFilter" @change="loadReservations">
+                        <option value="">全部状态</option>
+                        <option value="pending">待审批</option>
+                        <option value="approved">已通过</option>
+                        <option value="rejected">已驳回</option>
+                    </select>
+                </div>
             </div>
             <table class="data-table" v-if="reservationList.length > 0">
                 <thead>
@@ -147,6 +177,8 @@
                         <th>预约用户</th>
                         <th>开始时间</th>
                         <th>结束时间</th>
+                        <th>时长(h)</th>
+                        <th>使用目的</th>
                         <th>状态</th>
                         <th>操作</th>
                     </tr>
@@ -157,16 +189,34 @@
                         <td>{{ r.username }}</td>
                         <td>{{ formatTime(r.start_time) }}</td>
                         <td>{{ formatTime(r.end_time) }}</td>
+                        <td>{{ r.duration || '-' }}</td>
+                        <td class="purpose-cell">{{ r.purpose || '-' }}</td>
                         <td><span class="status-badge" :class="'res-' + r.status">{{ reservationStatusText(r.status) }}</span></td>
                         <td>
                             <button class="btn-sm btn-approve" @click="approveReservation(r.id)" v-if="r.status==='pending'">通过</button>
-                            <button class="btn-sm btn-reject" @click="rejectReservation(r.id)" v-if="r.status==='pending'">拒绝</button>
-                            <span v-if="r.status!=='pending'" class="text-muted">已处理</span>
+                            <button class="btn-sm btn-reject" @click="showRejectDialog(r.id)" v-if="r.status==='pending'">驳回</button>
+                            <span v-if="r.status==='rejected'" class="text-muted">{{ r.reject_reason }}</span>
+                            <span v-if="r.status==='approved'" class="text-muted">已通过</span>
                         </td>
                     </tr>
                 </tbody>
             </table>
             <p class="empty-tip" v-else>暂无预约申请</p>
+        </div>
+
+        <!-- 驳回原因弹窗 -->
+        <div class="modal-overlay" v-if="showRejectModal" @click.self="showRejectModal=false">
+            <div class="modal-content modal-sm">
+                <div class="modal-header">
+                    <h3>驳回预约</h3>
+                    <button class="modal-close" @click="showRejectModal=false">&times;</button>
+                </div>
+                <div class="form-group">
+                    <label>驳回原因 *</label>
+                    <textarea v-model="rejectReason" rows="3" placeholder="请输入驳回原因"></textarea>
+                </div>
+                <button class="btn-primary btn-block" @click="confirmReject">确认驳回</button>
+            </div>
         </div>
 
         <!-- 管理后台 -->

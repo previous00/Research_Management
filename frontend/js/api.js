@@ -79,11 +79,14 @@ const api = {
         return this.request('POST', '/reservations', data);
     },
 
-    getReservations() {
-        return this.request('GET', '/reservations');
+    getReservations(status = '') {
+        let params = new URLSearchParams();
+        if (status) params.append('status', status);
+        const query = params.toString();
+        return this.request('GET', `/reservations${query ? '?' + query : ''}`);
     },
 
-    updateReservationStatus(id, status) {
-        return this.request('PUT', `/reservations/${id}/status`, { status });
+    updateReservationStatus(id, status, reject_reason = '') {
+        return this.request('PUT', `/reservations/${id}/status`, { status, reject_reason });
     }
 };

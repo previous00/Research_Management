@@ -19,7 +19,11 @@ createApp({
 
             // 预约相关
             reservationList: [],
-            reservationForm: { start_time: '', end_time: '' },
+            reservationForm: { start_time: '', end_time: '', purpose: '', duration: '' },
+            reservationStatusFilter: '',
+            showRejectModal: false,
+            rejectingReservationId: null,
+            rejectReason: '',
 
             // 管理相关
             showAddModal: false,
@@ -54,7 +58,7 @@ createApp({
         },
 
         reservationStatusText(status) {
-            const map = { pending: '待审批', approved: '已通过', rejected: '已拒绝', cancelled: '已取消' };
+            const map = { pending: '待审批', approved: '已通过', rejected: '已驳回', cancelled: '已取消' };
             return map[status] || status;
         },
 
@@ -119,7 +123,7 @@ createApp({
         async viewEquipmentDetail(id) {
             try {
                 this.currentEquipment = await api.getEquipmentDetail(id);
-                this.reservationForm = { start_time: '', end_time: '' };
+                this.reservationForm = { start_time: '', end_time: '', purpose: '', duration: '' };
                 this.showDetailModal = true;
             } catch (e) {
                 this.showToast(e.message, 'error');
@@ -128,18 +132,21 @@ createApp({
 
         // 预约
         async submitReservation() {
-            let startTime = this.reservationForm.start_time;
-            let endTime = this.reservationForm.end_time;
-
-            if (!startTime && this.$refs.startTimeInput) {
-                startTime = this.$refs.startTimeInput.value;
-            }
-            if (!endTime && this.$refs.endTimeInput) {
-                endTime = this.$refs.endTimeInput.value;
-            }
+            const startTime = this.reservationForm.start_time;
+            const endTime = this.reservationForm.end_time;
 
             if (!startTime || !endTime) {
                 this.showToast('请选择开始时间和结束时间', 'error');
+                return;
+            }
+
+            if (!this.reservationForm.purpose.trim()) {
+                this.showToast('请填写使用目的', 'error');
+                return;
+            }
+
+            if (!this.reservationForm.duration || this.reservationForm.duration <= 0) {
+                this.showToast('请填写预计时长', 'error');
                 return;
             }
 
@@ -166,7 +173,9 @@ createApp({
                 await api.createReservation({
                     equipment_id: this.currentEquipment.id,
                     start_time: formatForApi(startTime),
-                    end_time: formatForApi(endTime)
+                    end_time: formatForApi(endTime),
+                    purpose: this.reservationForm.purpose.trim(),
+                    duration: parseFloat(this.reservationForm.duration)
                 });
                 this.showToast('预约提交成功');
                 this.showDetailModal = false;
@@ -178,7 +187,7 @@ createApp({
 
         async loadReservations() {
             try {
-                this.reservationList = await api.getReservations();
+                this.reservationList = await api.getReservations(this.reservationStatusFilter);
             } catch (e) {
                 // ignore if not logged in
             }
@@ -194,10 +203,23 @@ createApp({
             }
         },
 
-        async rejectReservation(id) {
+        showRejectDialog(id) {
+            this.rejectingReservationId = id;
+            this.rejectReason = '';
+            this.showRejectModal = true;
+        },
+
+        async confirmReject() {
+            if (!this.rejectReason.trim()) {
+                this.showToast('请填写驳回原因', 'error');
+                return;
+            }
             try {
-                await api.updateReservationStatus(id, 'rejected');
-                this.showToast('已拒绝');
+                await api.updateReservationStatus(this.rejectingReservationId, 'rejected', this.rejectReason.trim());
+                this.showToast('已驳回');
+                this.showRejectModal = false;
+                this.rejectingReservationId = null;
+                this.rejectReason = '';
                 this.loadReservations();
             } catch (e) {
                 this.showToast(e.message, 'error');

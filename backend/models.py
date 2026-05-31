@@ -68,7 +68,10 @@ class Reservation(db.Model):
     equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.id'), nullable=False)
     start_time = db.Column(db.DateTime, nullable=False)
     end_time = db.Column(db.DateTime, nullable=False)
+    purpose = db.Column(db.String(500), nullable=False, default='')
+    duration = db.Column(db.Float, nullable=False, default=0)
     status = db.Column(db.String(20), nullable=False, default='pending')
+    reject_reason = db.Column(db.String(500), default='')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     def to_dict(self):
@@ -80,6 +83,9 @@ class Reservation(db.Model):
             'equipment_name': self.equipment.name if self.equipment else None,
             'start_time': self.start_time.isoformat(),
             'end_time': self.end_time.isoformat(),
+            'purpose': self.purpose,
+            'duration': self.duration,
             'status': self.status,
+            'reject_reason': self.reject_reason or '',
             'created_at': self.created_at.isoformat()
         }

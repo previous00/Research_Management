@@ -95,7 +95,7 @@ def get_equipment_list():
     if eq_type:
         query = query.filter(Equipment.type == eq_type)
 
-    equipment_list = query.order_by(Equipment.created_at.desc()).all()
+    equipment_list = query.order_by(Equipment.id.asc()).all()
     return jsonify([e.to_dict() for e in equipment_list])
 
 
@@ -197,9 +197,14 @@ def create_reservation():
     equipment_id = data.get('equipment_id')
     start_time = data.get('start_time')
     end_time = data.get('end_time')
+    purpose = data.get('purpose', '').strip()
+    duration = data.get('duration', 0)
 
     if not all([equipment_id, start_time, end_time]):
         return jsonify({'message': '请填写完整的预约信息'}), 400
+
+    if not purpose:
+        return jsonify({'message': '请填写使用目的'}), 400
 
     equipment = Equipment.query.get(equipment_id)
     if not equipment:
@@ -217,11 +222,29 @@ def create_reservation():
     if start_dt >= end_dt:
         return jsonify({'message': '结束时间必须晚于开始时间'}), 400
 
+    if start_dt < datetime.now():
+        return jsonify({'message': '开始时间不能早于当前时间'}), 400
+
+    conflict = Reservation.query.filter(
+        Reservation.equipment_id == equipment_id,
+        Reservation.status.in_(['pending', 'approved']),
+        Reservation.start_time < end_dt,
+        Reservation.end_time > start_dt
+    ).first()
+
+    if conflict:
+        return jsonify({
+            'message': f'时间冲突：该设备在 {conflict.start_time.strftime("%Y-%m-%d %H:%M")} '
+                       f'至 {conflict.end_time.strftime("%Y-%m-%d %H:%M")} 已被预约'
+        }), 409
+
     reservation = Reservation(
         user_id=int(user_id),
         equipment_id=equipment_id,
         start_time=start_dt,
-        end_time=end_dt
+        end_time=end_dt,
+        purpose=purpose,
+        duration=float(duration) if duration else 0
     )
     db.session.add(reservation)
     db.session.commit()
@@ -235,13 +258,17 @@ def get_reservations():
     user_id = get_jwt_identity()
     user = User.query.get(int(user_id))
 
-    if user.role == 'admin':
-        reservations = Reservation.query.order_by(Reservation.created_at.desc()).all()
-    else:
-        reservations = Reservation.query.filter_by(user_id=int(user_id)).order_by(
-            Reservation.created_at.desc()
-        ).all()
+    status_filter = request.args.get('status', '').strip()
 
+    if user.role == 'admin':
+        query = Reservation.query
+    else:
+        query = Reservation.query.filter_by(user_id=int(user_id))
+
+    if status_filter:
+        query = query.filter(Reservation.status == status_filter)
+
+    reservations = query.order_by(Reservation.created_at.desc()).all()
     return jsonify([r.to_dict() for r in reservations])
 
 
@@ -251,11 +278,30 @@ def update_reservation_status(res_id):
     reservation = Reservation.query.get_or_404(res_id)
     data = request.get_json()
     status = data.get('status')
+    reject_reason = data.get('reject_reason', '').strip()
 
     if status not in ('approved', 'rejected'):
         return jsonify({'message': '无效的审批状态'}), 400
 
+    if status == 'rejected' and not reject_reason:
+        return jsonify({'message': '请填写驳回原因'}), 400
+
+    if status == 'approved':
+        conflict = Reservation.query.filter(
+            Reservation.equipment_id == reservation.equipment_id,
+            Reservation.id != reservation.id,
+            Reservation.status == 'approved',
+            Reservation.start_time < reservation.end_time,
+            Reservation.end_time > reservation.start_time
+        ).first()
+        if conflict:
+            return jsonify({
+                'message': f'审批失败：该时间段与已通过的预约(ID:{conflict.id})存在冲突'
+            }), 409
+
     reservation.status = status
+    if status == 'rejected':
+        reservation.reject_reason = reject_reason
     db.session.commit()
 
     return jsonify({'message': '审批成功', 'reservation': reservation.to_dict()})
@@ -268,6 +314,21 @@ def init_db():
     db_exists = os.path.exists(db_path)
 
     db.create_all()
+
+    # Migrate: add new columns to reservations table if missing
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(reservations)")
+    columns = [col[1] for col in cursor.fetchall()]
+    if 'purpose' not in columns:
+        cursor.execute("ALTER TABLE reservations ADD COLUMN purpose VARCHAR(500) DEFAULT ''")
+    if 'duration' not in columns:
+        cursor.execute("ALTER TABLE reservations ADD COLUMN duration FLOAT DEFAULT 0")
+    if 'reject_reason' not in columns:
+        cursor.execute("ALTER TABLE reservations ADD COLUMN reject_reason VARCHAR(500) DEFAULT ''")
+    conn.commit()
+    conn.close()
 
     if db_exists:
         user_count = User.query.count()
@@ -320,4 +381,12 @@ if __name__ == '__main__':
 
     with app.app_context():
         init_db()
-    app.run(debug=True, port=5000)
+
+    print('\n[启动] 服务已启动: http://127.0.0.1:5000')
+    print('[启动] 按 Ctrl+C 停止服务\n')
+
+    try:
+        app.run(debug=True, port=5000, host='127.0.0.1')
+    except Exception as e:
+        print(f'\n[错误] 启动失败: {e}')
+        input('按回车键退出...')
