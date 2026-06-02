@@ -88,5 +88,29 @@ const api = {
 
     updateReservationStatus(id, status, reject_reason = '') {
         return this.request('PUT', `/reservations/${id}/status`, { status, reject_reason });
+    },
+
+    // 使用记录
+    createUsageRecord(data) {
+        return this.request('POST', '/usage-records', data);
+    },
+
+    getUsageRecords(equipmentId = '', isAbnormal = '') {
+        let params = new URLSearchParams();
+        if (equipmentId) params.append('equipment_id', equipmentId);
+        if (isAbnormal) params.append('is_abnormal', isAbnormal);
+        const query = params.toString();
+        return this.request('GET', `/usage-records${query ? '?' + query : ''}`);
+    },
+
+    markAbnormal(id, isAbnormal, abnormalNote = '') {
+        return this.request('PUT', `/usage-records/${id}/abnormal`, {
+            is_abnormal: isAbnormal,
+            abnormal_note: abnormalNote
+        });
+    },
+
+    releaseEquipment(recordId) {
+        return this.request('PUT', `/usage-records/${recordId}/release`);
     }
 };

@@ -15,7 +15,13 @@
       "Bash(../venv/Scripts/python app.py)",
       "Bash(../venv/Scripts/python -c ' *)",
       "Bash(python -c \"import sys; sys.path.insert\\(0, 'backend'\\); from models import db, User, Equipment, Reservation; print\\('Models OK'\\)\")",
-      "Bash(D:/一面千识/Research_Management/venv/Scripts/python.exe *)"
+      "Bash(D:/一面千识/Research_Management/venv/Scripts/python.exe *)",
+      "Bash(../venv/Scripts/python.exe -c ' *)",
+      "Bash(../venv/Scripts/python.exe app.py)",
+      "Bash(netstat -ano)",
+      "Bash(taskkill //F //PID 20284)",
+      "Bash(taskkill //F //PID 2564)",
+      "Bash(echo \"Exit code: $?\")"
     ]
   }
 }

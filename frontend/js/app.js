@@ -30,6 +30,23 @@ createApp({
             editingEquipment: null,
             equipmentForm: { name: '', type: '', model: '', location: '', description: '' },
 
+            // 使用记录相关
+            usageRecordList: [],
+            usageRecordForm: {
+                equipment_id: '',
+                start_time: '',
+                end_time: '',
+                result: '',
+                status_feedback: 'normal',
+                reservation_id: ''
+            },
+            showUsageFormModal: false,
+            usageAbnormalFilter: '',
+            showAbnormalModal: false,
+            markingRecordId: null,
+            abnormalNote: '',
+            approvedReservationsForUsage: [],
+
             // 提示
             toast: { show: false, message: '', type: 'success' }
         };
@@ -43,6 +60,7 @@ createApp({
             this.user = JSON.parse(user);
             this.loadEquipment();
             this.loadReservations();
+            this.loadUsageRecords();
         }
     },
 
@@ -78,6 +96,7 @@ createApp({
                 this.showToast('登录成功');
                 this.loadEquipment();
                 this.loadReservations();
+                this.loadUsageRecords();
             } catch (e) {
                 this.showToast(e.message, 'error');
             }
@@ -276,6 +295,143 @@ createApp({
             try {
                 await api.updateEquipmentStatus(id, status);
                 this.showToast('状态已更新');
+                this.loadEquipment();
+            } catch (e) {
+                this.showToast(e.message, 'error');
+            }
+        },
+
+        // 使用记录
+        statusFeedbackText(feedback) {
+            const map = { normal: '正常', minor_issue: '小问题', malfunction: '故障' };
+            return map[feedback] || feedback;
+        },
+
+        async loadUsageRecords() {
+            try {
+                this.usageRecordList = await api.getUsageRecords('', this.usageAbnormalFilter);
+            } catch (e) {
+                this.showToast(e.message, 'error');
+            }
+        },
+
+        async openUsageForm() {
+            try {
+                const reservations = await api.getReservations('approved');
+                const usageRecords = await api.getUsageRecords('', '');
+                const usedReservationIds = new Set(usageRecords.filter(r => r.reservation_id).map(r => r.reservation_id));
+                this.approvedReservationsForUsage = reservations.filter(r => !usedReservationIds.has(r.id));
+            } catch (e) {
+                this.approvedReservationsForUsage = [];
+            }
+            if (this.approvedReservationsForUsage.length === 0) {
+                this.showToast('没有可登记的预约（所有已通过预约均已提交使用记录）', 'error');
+                return;
+            }
+            this.usageRecordForm = {
+                equipment_id: '',
+                start_time: '',
+                end_time: '',
+                result: '',
+                status_feedback: 'normal',
+                reservation_id: ''
+            };
+            this.showUsageFormModal = true;
+        },
+
+        onUsageReservationSelect() {
+            const resId = this.usageRecordForm.reservation_id;
+            if (resId) {
+                const res = this.approvedReservationsForUsage.find(r => r.id === parseInt(resId));
+                if (res) {
+                    this.usageRecordForm.equipment_id = res.equipment_id;
+                    this.usageRecordForm.start_time = res.start_time.substring(0, 16);
+                    this.usageRecordForm.end_time = res.end_time.substring(0, 16);
+                }
+            }
+        },
+
+        async submitUsageRecord() {
+            const form = this.usageRecordForm;
+            if (!form.reservation_id) {
+                this.showToast('请选择关联的预约记录', 'error');
+                return;
+            }
+            if (!form.equipment_id) {
+                this.showToast('请选择设备', 'error');
+                return;
+            }
+            if (!form.start_time || !form.end_time) {
+                this.showToast('请填写使用时间', 'error');
+                return;
+            }
+            if (!form.result.trim()) {
+                this.showToast('请填写使用结果', 'error');
+                return;
+            }
+
+            const formatForApi = (val) => {
+                if (val.length === 16) return val + ':00';
+                return val;
+            };
+
+            try {
+                await api.createUsageRecord({
+                    equipment_id: parseInt(form.equipment_id),
+                    start_time: formatForApi(form.start_time),
+                    end_time: formatForApi(form.end_time),
+                    result: form.result.trim(),
+                    status_feedback: form.status_feedback,
+                    reservation_id: parseInt(form.reservation_id)
+                });
+                this.showToast('使用记录提交成功');
+                this.showUsageFormModal = false;
+                this.loadUsageRecords();
+            } catch (e) {
+                this.showToast(e.message, 'error');
+            }
+        },
+
+        showAbnormalDialog(id) {
+            this.markingRecordId = id;
+            this.abnormalNote = '';
+            this.showAbnormalModal = true;
+        },
+
+        async confirmMarkAbnormal() {
+            if (!this.abnormalNote.trim()) {
+                this.showToast('请填写异常说明', 'error');
+                return;
+            }
+            try {
+                await api.markAbnormal(this.markingRecordId, true, this.abnormalNote.trim());
+                this.showToast('已标记异常');
+                this.showAbnormalModal = false;
+                this.markingRecordId = null;
+                this.abnormalNote = '';
+                this.loadUsageRecords();
+                this.loadEquipment();
+            } catch (e) {
+                this.showToast(e.message, 'error');
+            }
+        },
+
+        async cancelAbnormal(id) {
+            try {
+                await api.markAbnormal(id, false, '');
+                this.showToast('已取消异常标记');
+                this.loadUsageRecords();
+                this.loadEquipment();
+            } catch (e) {
+                this.showToast(e.message, 'error');
+            }
+        },
+
+        async releaseEquipment(recordId) {
+            try {
+                await api.releaseEquipment(recordId);
+                this.showToast('设备已设为可用');
+                this.loadUsageRecords();
                 this.loadEquipment();
             } catch (e) {
                 this.showToast(e.message, 'error');

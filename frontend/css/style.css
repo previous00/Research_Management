@@ -187,6 +187,8 @@ body {
 .btn-approve:hover { background: #c8e6c9; }
 .btn-reject { background: #fce4ec; color: #c62828; }
 .btn-reject:hover { background: #f8bbd0; }
+.btn-release { background: #e3f2fd; color: #1565c0; }
+.btn-release:hover { background: #bbdefb; }
 
 /* 主内容区 */
 .main-content {
@@ -459,4 +461,66 @@ body {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* 使用记录 */
+.header-actions {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+}
+
+.filter-select {
+    padding: 8px 16px;
+    border: 1px solid #d0d0d0;
+    border-radius: 6px;
+    font-size: 14px;
+}
+
+.filter-select:focus {
+    outline: none;
+    border-color: #1a73e8;
+}
+
+.feedback-normal { background: #e8f5e9; color: #2e7d32; }
+.feedback-minor_issue { background: #fff3e0; color: #e65100; }
+.feedback-malfunction { background: #fce4ec; color: #c62828; }
+
+.abnormal-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #c62828;
+    color: white;
+}
+
+.normal-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    background: #e8f5e9;
+    color: #2e7d32;
+}
+
+.abnormal-note {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.row-abnormal td {
+    background: #fff8f8 !important;
+}
+
+.form-hint {
+    font-size: 13px;
+    color: #e65100;
+    margin-bottom: 16px;
+    padding: 8px 12px;
+    background: #fff3e0;
+    border-radius: 4px;
 }

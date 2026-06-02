@@ -11,7 +11,7 @@ from flask_jwt_extended import (
 from config import Config
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-from models import db, User, Equipment, Reservation
+from models import db, User, Equipment, Reservation, UsageRecord
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -225,6 +225,12 @@ def create_reservation():
     if start_dt < datetime.now():
         return jsonify({'message': '开始时间不能早于当前时间'}), 400
 
+    max_hours = (end_dt - start_dt).total_seconds() / 3600
+    if not duration or float(duration) <= 0:
+        return jsonify({'message': '请填写预计使用时长'}), 400
+    if float(duration) > max_hours:
+        return jsonify({'message': f'预计时长不能超过预约时间范围（最多{max_hours:.1f}小时）'}), 400
+
     conflict = Reservation.query.filter(
         Reservation.equipment_id == equipment_id,
         Reservation.status.in_(['pending', 'approved']),
@@ -307,6 +313,142 @@ def update_reservation_status(res_id):
     return jsonify({'message': '审批成功', 'reservation': reservation.to_dict()})
 
 
+# ==================== 使用记录接口 ====================
+
+@app.route('/api/usage-records', methods=['POST'])
+@jwt_required()
+def create_usage_record():
+    user_id = get_jwt_identity()
+    data = request.get_json()
+
+    equipment_id = data.get('equipment_id')
+    start_time = data.get('start_time')
+    end_time = data.get('end_time')
+    result = data.get('result', '').strip()
+    status_feedback = data.get('status_feedback', 'normal').strip()
+    reservation_id = data.get('reservation_id')
+
+    if not reservation_id:
+        return jsonify({'message': '请选择关联的预约记录'}), 400
+
+    if not all([equipment_id, start_time, end_time]):
+        return jsonify({'message': '请填写完整的使用记录信息'}), 400
+
+    if not result:
+        return jsonify({'message': '请填写使用结果'}), 400
+
+    if status_feedback not in ('normal', 'minor_issue', 'malfunction'):
+        return jsonify({'message': '无效的设备状态反馈'}), 400
+
+    reservation = Reservation.query.get(reservation_id)
+    if not reservation:
+        return jsonify({'message': '预约记录不存在'}), 404
+
+    if reservation.user_id != int(user_id):
+        return jsonify({'message': '只能为自己的预约提交使用记录'}), 403
+
+    if reservation.status != 'approved':
+        return jsonify({'message': '只能为已通过的预约提交使用记录'}), 400
+
+    existing = UsageRecord.query.filter_by(reservation_id=reservation_id).first()
+    if existing:
+        return jsonify({'message': '该预约已提交过使用记录，不能重复提交'}), 409
+
+    equipment = Equipment.query.get(equipment_id)
+    if not equipment:
+        return jsonify({'message': '设备不存在'}), 404
+
+    try:
+        start_dt = datetime.fromisoformat(start_time)
+        end_dt = datetime.fromisoformat(end_time)
+    except ValueError:
+        return jsonify({'message': '时间格式错误'}), 400
+
+    if start_dt >= end_dt:
+        return jsonify({'message': '结束时间必须晚于开始时间'}), 400
+
+    record = UsageRecord(
+        user_id=int(user_id),
+        equipment_id=equipment_id,
+        reservation_id=reservation_id,
+        start_time=start_dt,
+        end_time=end_dt,
+        result=result,
+        status_feedback=status_feedback
+    )
+    db.session.add(record)
+    db.session.commit()
+
+    return jsonify({'message': '使用记录提交成功', 'record': record.to_dict()}), 201
+
+
+@app.route('/api/usage-records', methods=['GET'])
+@jwt_required()
+def get_usage_records():
+    user_id = get_jwt_identity()
+    user = User.query.get(int(user_id))
+
+    equipment_id = request.args.get('equipment_id', '').strip()
+    abnormal_filter = request.args.get('is_abnormal', '').strip()
+
+    if user.role == 'admin':
+        query = UsageRecord.query
+    else:
+        query = UsageRecord.query.filter_by(user_id=int(user_id))
+
+    if equipment_id:
+        query = query.filter(UsageRecord.equipment_id == int(equipment_id))
+
+    if abnormal_filter == 'true':
+        query = query.filter(UsageRecord.is_abnormal == True)
+    elif abnormal_filter == 'false':
+        query = query.filter(UsageRecord.is_abnormal == False)
+
+    records = query.order_by(UsageRecord.created_at.desc()).all()
+    return jsonify([r.to_dict() for r in records])
+
+
+@app.route('/api/usage-records/<int:record_id>/abnormal', methods=['PUT'])
+@admin_required
+def mark_abnormal(record_id):
+    record = UsageRecord.query.get_or_404(record_id)
+    data = request.get_json()
+
+    is_abnormal = data.get('is_abnormal', True)
+    abnormal_note = data.get('abnormal_note', '').strip()
+
+    if is_abnormal and not abnormal_note:
+        return jsonify({'message': '请填写异常说明'}), 400
+
+    record.is_abnormal = is_abnormal
+    record.abnormal_note = abnormal_note if is_abnormal else ''
+
+    if is_abnormal:
+        equipment = Equipment.query.get(record.equipment_id)
+        if equipment:
+            equipment.status = 'maintenance'
+            equipment.updated_at = datetime.utcnow()
+
+    db.session.commit()
+
+    return jsonify({'message': '标记成功', 'record': record.to_dict()})
+
+
+@app.route('/api/usage-records/<int:record_id>/release', methods=['PUT'])
+@admin_required
+def release_equipment(record_id):
+    record = UsageRecord.query.get_or_404(record_id)
+    equipment = Equipment.query.get(record.equipment_id)
+    if not equipment:
+        return jsonify({'message': '设备不存在'}), 404
+
+    equipment.status = 'available'
+    equipment.updated_at = datetime.utcnow()
+    db.session.commit()
+
+    return jsonify({'message': '设备已设为可用', 'equipment': equipment.to_dict()})
+
+
 # ==================== 初始化 ====================
 
 def init_db():
@@ -348,19 +490,29 @@ def init_db():
         sample_equipment = [
             Equipment(name='高效液相色谱仪', type='分析仪器', model='Agilent 1260',
                       status='available', location='A栋201室',
-                      description='用于化合物分离和定量分析，配备紫外检测器'),
+                      description='用于化合物分离和定量分析，配备紫外检测器',
+                      created_at=datetime(2024, 3, 15, 9, 0, 0),
+                      updated_at=datetime(2024, 3, 15, 9, 0, 0)),
             Equipment(name='扫描电子显微镜', type='显微镜', model='ZEISS Sigma 300',
                       status='available', location='B栋105室',
-                      description='高分辨率扫描电镜，可进行形貌观察和元素分析'),
+                      description='高分辨率扫描电镜，可进行形貌观察和元素分析',
+                      created_at=datetime(2024, 5, 20, 14, 30, 0),
+                      updated_at=datetime(2024, 5, 20, 14, 30, 0)),
             Equipment(name='超速离心机', type='离心设备', model='Beckman Optima XPN',
                       status='in_use', location='A栋305室',
-                      description='最高转速100000rpm，用于亚细胞组分分离'),
+                      description='最高转速100000rpm，用于亚细胞组分分离',
+                      created_at=datetime(2024, 8, 10, 10, 0, 0),
+                      updated_at=datetime(2024, 8, 10, 10, 0, 0)),
             Equipment(name='实时荧光定量PCR仪', type='分子生物学', model='Bio-Rad CFX96',
                       status='available', location='C栋102室',
-                      description='96孔板，支持多重荧光检测，用于基因表达分析'),
+                      description='96孔板，支持多重荧光检测，用于基因表达分析',
+                      created_at=datetime(2024, 11, 5, 16, 0, 0),
+                      updated_at=datetime(2024, 11, 5, 16, 0, 0)),
             Equipment(name='紫外可见分光光度计', type='分析仪器', model='Shimadzu UV-2600',
                       status='maintenance', location='A栋203室',
-                      description='波长范围185-900nm，用于溶液浓度测定'),
+                      description='波长范围185-900nm，用于溶液浓度测定',
+                      created_at=datetime(2025, 1, 18, 11, 0, 0),
+                      updated_at=datetime(2025, 1, 18, 11, 0, 0)),
         ]
         db.session.add_all(sample_equipment)
         db.session.commit()
@@ -369,6 +521,7 @@ def init_db():
 
 if __name__ == '__main__':
     import os
+    import signal
     frontend_dir = os.path.join(os.path.dirname(BASE_DIR), 'frontend')
 
     @app.route('/')
@@ -382,11 +535,20 @@ if __name__ == '__main__':
     with app.app_context():
         init_db()
 
+    def handle_exit(sig, frame):
+        print('\n[停止] 正在关闭服务...')
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGINT, handle_exit)
+    signal.signal(signal.SIGTERM, handle_exit)
+
     print('\n[启动] 服务已启动: http://127.0.0.1:5000')
     print('[启动] 按 Ctrl+C 停止服务\n')
 
     try:
-        app.run(debug=True, port=5000, host='127.0.0.1')
+        app.run(debug=False, port=5000, host='127.0.0.1')
+    except SystemExit:
+        pass
     except Exception as e:
         print(f'\n[错误] 启动失败: {e}')
         input('按回车键退出...')

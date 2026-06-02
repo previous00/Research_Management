@@ -14,6 +14,7 @@
             <div class="nav-links">
                 <a href="#" @click.prevent="currentView='equipment'" :class="{active: currentView==='equipment'}">设备列表</a>
                 <a href="#" @click.prevent="currentView='reservations'" :class="{active: currentView==='reservations'}" v-if="user.role!=='admin'">我的预约</a>
+                <a href="#" @click.prevent="currentView='usage'" :class="{active: currentView==='usage'}">使用记录</a>
                 <a href="#" @click.prevent="currentView='approval'" :class="{active: currentView==='approval'}" v-if="user.role==='admin'">预约审批</a>
                 <a href="#" @click.prevent="currentView='admin'" :class="{active: currentView==='admin'}" v-if="user.role==='admin'">设备管理</a>
                 <span class="nav-user">{{ user.username }} ({{ user.role === 'admin' ? '管理员' : '普通用户' }})</span>
@@ -216,6 +217,122 @@
                     <textarea v-model="rejectReason" rows="3" placeholder="请输入驳回原因"></textarea>
                 </div>
                 <button class="btn-primary btn-block" @click="confirmReject">确认驳回</button>
+            </div>
+        </div>
+
+        <!-- 使用记录页 -->
+        <div class="main-content" v-if="isLoggedIn && currentView==='usage'">
+            <div class="page-header">
+                <h2>{{ user.role === 'admin' ? '所有使用记录' : '我的使用记录' }}</h2>
+                <div class="header-actions">
+                    <select v-model="usageAbnormalFilter" @change="loadUsageRecords" class="filter-select" v-if="user.role==='admin'">
+                        <option value="">全部记录</option>
+                        <option value="true">异常记录</option>
+                        <option value="false">正常记录</option>
+                    </select>
+                    <button class="btn-primary" @click="openUsageForm" v-if="user.role!=='admin'">登记使用记录</button>
+                </div>
+            </div>
+
+            <table class="data-table" v-if="usageRecordList.length > 0">
+                <thead>
+                    <tr>
+                        <th>设备名称</th>
+                        <th v-if="user.role==='admin'">使用人</th>
+                        <th>开始时间</th>
+                        <th>结束时间</th>
+                        <th>使用结果</th>
+                        <th>状态反馈</th>
+                        <th>异常</th>
+                        <th v-if="user.role==='admin'">操作</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr v-for="r in usageRecordList" :key="r.id" :class="{'row-abnormal': r.is_abnormal}">
+                        <td>{{ r.equipment_name }}</td>
+                        <td v-if="user.role==='admin'">{{ r.username }}</td>
+                        <td>{{ formatTime(r.start_time) }}</td>
+                        <td>{{ formatTime(r.end_time) }}</td>
+                        <td class="purpose-cell">{{ r.result }}</td>
+                        <td><span class="status-badge" :class="'feedback-' + r.status_feedback">{{ statusFeedbackText(r.status_feedback) }}</span></td>
+                        <td>
+                            <span v-if="r.is_abnormal" class="abnormal-tag">异常</span>
+                            <span v-else class="normal-tag">正常</span>
+                            <span v-if="r.abnormal_note" class="text-muted abnormal-note">{{ r.abnormal_note }}</span>
+                        </td>
+                        <td v-if="user.role==='admin'">
+                            <button class="btn-sm btn-reject" @click="showAbnormalDialog(r.id)" v-if="!r.is_abnormal">标记异常</button>
+                            <button class="btn-sm btn-approve" @click="cancelAbnormal(r.id)" v-if="r.is_abnormal">取消异常</button>
+                            <button class="btn-sm btn-release" @click="releaseEquipment(r.id)">设为可用</button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+            <p class="empty-tip" v-else>暂无使用记录</p>
+        </div>
+
+        <!-- 登记使用记录弹窗 -->
+        <div class="modal-overlay" v-if="showUsageFormModal" @click.self="showUsageFormModal=false">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>登记使用记录</h3>
+                    <button class="modal-close" @click="showUsageFormModal=false">&times;</button>
+                </div>
+                <form @submit.prevent="submitUsageRecord">
+                    <div class="form-group">
+                        <label>关联预约 *</label>
+                        <select v-model="usageRecordForm.reservation_id" @change="onUsageReservationSelect" required>
+                            <option value="">请选择预约记录</option>
+                            <option v-for="res in approvedReservationsForUsage" :key="res.id" :value="res.id">
+                                {{ res.equipment_name }} | {{ formatTime(res.start_time) }}
+                            </option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>设备</label>
+                        <select v-model="usageRecordForm.equipment_id" disabled>
+                            <option value="">由预约自动填充</option>
+                            <option v-for="eq in equipmentList" :key="eq.id" :value="eq.id">{{ eq.name }}</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>开始时间 *</label>
+                        <input type="datetime-local" v-model="usageRecordForm.start_time" required>
+                    </div>
+                    <div class="form-group">
+                        <label>结束时间 *</label>
+                        <input type="datetime-local" v-model="usageRecordForm.end_time" required>
+                    </div>
+                    <div class="form-group">
+                        <label>使用结果 *</label>
+                        <textarea v-model="usageRecordForm.result" rows="3" placeholder="请描述使用结果（如实验数据、操作结论等）" required></textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>设备状态反馈 *</label>
+                        <select v-model="usageRecordForm.status_feedback" required>
+                            <option value="normal">正常 - 设备运行良好</option>
+                            <option value="minor_issue">小问题 - 设备可用但有小异常</option>
+                            <option value="malfunction">故障 - 设备存在明显故障</option>
+                        </select>
+                    </div>
+                    <button type="submit" class="btn-primary btn-block">提交使用记录</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 标记异常弹窗 -->
+        <div class="modal-overlay" v-if="showAbnormalModal" @click.self="showAbnormalModal=false">
+            <div class="modal-content modal-sm">
+                <div class="modal-header">
+                    <h3>标记设备异常</h3>
+                    <button class="modal-close" @click="showAbnormalModal=false">&times;</button>
+                </div>
+                <div class="form-group">
+                    <label>异常说明 *</label>
+                    <textarea v-model="abnormalNote" rows="3" placeholder="请描述异常情况"></textarea>
+                </div>
+                <p class="form-hint">标记异常后，对应设备将自动切换为"维护中"状态。</p>
+                <button class="btn-primary btn-block" @click="confirmMarkAbnormal">确认标记</button>
             </div>
         </div>
 
