@@ -1,128 +1,159 @@
 from datetime import datetime
 from flask_sqlalchemy import SQLAlchemy
-from werkzeug.security import generate_password_hash, check_password_hash
 
 db = SQLAlchemy()
+
+
+project_members = db.Table(
+    'project_members',
+    db.Column('user_id', db.Integer, db.ForeignKey('users.id'), primary_key=True),
+    db.Column('project_id', db.Integer, db.ForeignKey('projects.id'), primary_key=True),
+    db.Column('role', db.String(20), default='member'),
+    db.Column('joined_at', db.DateTime, default=datetime.utcnow)
+)
 
 
 class User(db.Model):
     __tablename__ = 'users'
 
+    ROLE_SUPERADMIN = 'superadmin'
+    ROLE_ADMIN = 'admin'
+    ROLE_MEMBER = 'member'
+
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(80), unique=True, nullable=False)
-    password_hash = db.Column(db.String(128), nullable=False)
-    role = db.Column(db.String(20), nullable=False, default='user')
+    email = db.Column(db.String(120), unique=True, nullable=False)
+    password_hash = db.Column(db.String(256), nullable=False)
+    display_name = db.Column(db.String(100))
+    role = db.Column(db.String(20), default='member')
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    reservations = db.relationship('Reservation', backref='user', lazy=True)
+    tasks_assigned = db.relationship('Task', backref='assignee', lazy='dynamic',
+                                     foreign_keys='Task.assignee_id')
+    tasks_created = db.relationship('Task', backref='creator', lazy='dynamic',
+                                    foreign_keys='Task.creator_id')
 
-    def set_password(self, password):
-        self.password_hash = generate_password_hash(password)
+    @property
+    def is_superadmin(self):
+        return self.role == self.ROLE_SUPERADMIN
 
-    def check_password(self, password):
-        return check_password_hash(self.password_hash, password)
+    @property
+    def is_admin(self):
+        return self.role in (self.ROLE_SUPERADMIN, self.ROLE_ADMIN)
 
     def to_dict(self):
         return {
             'id': self.id,
             'username': self.username,
+            'email': self.email,
+            'display_name': self.display_name or self.username,
             'role': self.role,
             'created_at': self.created_at.isoformat()
         }
 
 
-class Equipment(db.Model):
-    __tablename__ = 'equipment'
+class Project(db.Model):
+    __tablename__ = 'projects'
 
     id = db.Column(db.Integer, primary_key=True)
-    name = db.Column(db.String(100), nullable=False)
-    type = db.Column(db.String(50), nullable=False)
-    model = db.Column(db.String(100))
-    status = db.Column(db.String(20), nullable=False, default='available')
-    location = db.Column(db.String(100))
+    name = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text)
+    owner_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    owner = db.relationship('User', backref='owned_projects')
+    members = db.relationship('User', secondary=project_members, backref='projects')
+    tasks = db.relationship('Task', backref='project', lazy='dynamic', cascade='all, delete-orphan')
+
+    def to_dict(self, include_members=False):
+        data = {
+            'id': self.id,
+            'name': self.name,
+            'description': self.description,
+            'owner_id': self.owner_id,
+            'owner_name': self.owner.display_name or self.owner.username,
+            'created_at': self.created_at.isoformat(),
+            'member_count': len(self.members),
+            'task_count': self.tasks.count()
+        }
+        if include_members:
+            data['members'] = [self._member_info(u) for u in self.members]
+        return data
+
+    def _member_info(self, user):
+        stmt = db.select(project_members.c.role).where(
+            project_members.c.user_id == user.id,
+            project_members.c.project_id == self.id
+        )
+        role = db.session.execute(stmt).scalar() or 'member'
+        return {**user.to_dict(), 'role': role}
+
+    def get_member_role(self, user_id):
+        stmt = db.select(project_members.c.role).where(
+            project_members.c.user_id == user_id,
+            project_members.c.project_id == self.id
+        )
+        return db.session.execute(stmt).scalar()
+
+
+class Task(db.Model):
+    __tablename__ = 'tasks'
+
+    STATUS_OPTIONS = ['todo', 'in_progress', 'review', 'done']
+    PRIORITY_OPTIONS = ['low', 'medium', 'high', 'urgent']
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(300), nullable=False)
+    description = db.Column(db.Text)
+    status = db.Column(db.String(20), default='todo')
+    priority = db.Column(db.String(20), default='medium')
+    project_id = db.Column(db.Integer, db.ForeignKey('projects.id'), nullable=False)
+    creator_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+    assignee_id = db.Column(db.Integer, db.ForeignKey('users.id'))
+    due_date = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    reservations = db.relationship('Reservation', backref='equipment', lazy=True)
+    logs = db.relationship('OperationLog', backref='task', lazy='dynamic',
+                           cascade='all, delete-orphan')
 
     def to_dict(self):
         return {
             'id': self.id,
-            'name': self.name,
-            'type': self.type,
-            'model': self.model,
-            'status': self.status,
-            'location': self.location,
+            'title': self.title,
             'description': self.description,
+            'status': self.status,
+            'priority': self.priority,
+            'project_id': self.project_id,
+            'creator_id': self.creator_id,
+            'creator_name': self.creator.display_name or self.creator.username if self.creator else None,
+            'assignee_id': self.assignee_id,
+            'assignee_name': (self.assignee.display_name or self.assignee.username) if self.assignee else None,
+            'due_date': self.due_date.isoformat() if self.due_date else None,
             'created_at': self.created_at.isoformat(),
             'updated_at': self.updated_at.isoformat() if self.updated_at else None
         }
 
 
-class UsageRecord(db.Model):
-    __tablename__ = 'usage_records'
+class OperationLog(db.Model):
+    __tablename__ = 'operation_logs'
 
     id = db.Column(db.Integer, primary_key=True)
+    task_id = db.Column(db.Integer, db.ForeignKey('tasks.id'), nullable=False)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.id'), nullable=False)
-    reservation_id = db.Column(db.Integer, db.ForeignKey('reservations.id'), nullable=True)
-    start_time = db.Column(db.DateTime, nullable=False)
-    end_time = db.Column(db.DateTime, nullable=False)
-    result = db.Column(db.Text, nullable=False, default='')
-    status_feedback = db.Column(db.String(20), nullable=False, default='normal')
-    is_abnormal = db.Column(db.Boolean, nullable=False, default=False)
-    abnormal_note = db.Column(db.String(500), default='')
+    action = db.Column(db.String(50), nullable=False)
+    detail = db.Column(db.Text)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
-    user = db.relationship('User', backref='usage_records')
-    equipment = db.relationship('Equipment', backref='usage_records')
-    reservation = db.relationship('Reservation', backref='usage_record')
+    user = db.relationship('User')
 
     def to_dict(self):
         return {
             'id': self.id,
+            'task_id': self.task_id,
             'user_id': self.user_id,
-            'username': self.user.username if self.user else None,
-            'equipment_id': self.equipment_id,
-            'equipment_name': self.equipment.name if self.equipment else None,
-            'reservation_id': self.reservation_id,
-            'start_time': self.start_time.isoformat(),
-            'end_time': self.end_time.isoformat(),
-            'result': self.result,
-            'status_feedback': self.status_feedback,
-            'is_abnormal': self.is_abnormal,
-            'abnormal_note': self.abnormal_note or '',
-            'created_at': self.created_at.isoformat()
-        }
-
-
-class Reservation(db.Model):
-    __tablename__ = 'reservations'
-
-    id = db.Column(db.Integer, primary_key=True)
-    user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
-    equipment_id = db.Column(db.Integer, db.ForeignKey('equipment.id'), nullable=False)
-    start_time = db.Column(db.DateTime, nullable=False)
-    end_time = db.Column(db.DateTime, nullable=False)
-    purpose = db.Column(db.String(500), nullable=False, default='')
-    duration = db.Column(db.Float, nullable=False, default=0)
-    status = db.Column(db.String(20), nullable=False, default='pending')
-    reject_reason = db.Column(db.String(500), default='')
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-
-    def to_dict(self):
-        return {
-            'id': self.id,
-            'user_id': self.user_id,
-            'username': self.user.username if self.user else None,
-            'equipment_id': self.equipment_id,
-            'equipment_name': self.equipment.name if self.equipment else None,
-            'start_time': self.start_time.isoformat(),
-            'end_time': self.end_time.isoformat(),
-            'purpose': self.purpose,
-            'duration': self.duration,
-            'status': self.status,
-            'reject_reason': self.reject_reason or '',
+            'user_name': self.user.display_name or self.user.username if self.user else None,
+            'action': self.action,
+            'detail': self.detail,
             'created_at': self.created_at.isoformat()
         }

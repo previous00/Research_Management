@@ -1,116 +1,150 @@
-const API_BASE = 'http://127.0.0.1:5000/api';
+const API_BASE = '/api';
 
-const api = {
-    getToken() {
-        return localStorage.getItem('token');
-    },
-
-    getHeaders() {
-        const headers = { 'Content-Type': 'application/json' };
-        const token = this.getToken();
-        if (token) {
-            headers['Authorization'] = `Bearer ${token}`;
-        }
-        return headers;
-    },
-
-    async request(method, path, data = null) {
-        const options = {
-            method,
-            headers: this.getHeaders(),
-        };
-        if (data) {
-            options.body = JSON.stringify(data);
-        }
-
-        const response = await fetch(`${API_BASE}${path}`, options);
-        const result = await response.json();
-
-        if (!response.ok) {
-            throw new Error(result.message || '请求失败');
-        }
-        return result;
-    },
-
-    // 认证
-    login(username, password) {
-        return this.request('POST', '/auth/login', { username, password });
-    },
-
-    register(username, password) {
-        return this.request('POST', '/auth/register', { username, password });
-    },
-
-    // 设备
-    getEquipmentList(search = '', type = '') {
-        let params = new URLSearchParams();
-        if (search) params.append('search', search);
-        if (type) params.append('type', type);
-        const query = params.toString();
-        return this.request('GET', `/equipment${query ? '?' + query : ''}`);
-    },
-
-    getEquipmentTypes() {
-        return this.request('GET', '/equipment/types');
-    },
-
-    getEquipmentDetail(id) {
-        return this.request('GET', `/equipment/${id}`);
-    },
-
-    createEquipment(data) {
-        return this.request('POST', '/equipment', data);
-    },
-
-    updateEquipment(id, data) {
-        return this.request('PUT', `/equipment/${id}`, data);
-    },
-
-    deleteEquipment(id) {
-        return this.request('DELETE', `/equipment/${id}`);
-    },
-
-    updateEquipmentStatus(id, status) {
-        return this.request('PUT', `/equipment/${id}/status`, { status });
-    },
-
-    // 预约
-    createReservation(data) {
-        return this.request('POST', '/reservations', data);
-    },
-
-    getReservations(status = '') {
-        let params = new URLSearchParams();
-        if (status) params.append('status', status);
-        const query = params.toString();
-        return this.request('GET', `/reservations${query ? '?' + query : ''}`);
-    },
-
-    updateReservationStatus(id, status, reject_reason = '') {
-        return this.request('PUT', `/reservations/${id}/status`, { status, reject_reason });
-    },
-
-    // 使用记录
-    createUsageRecord(data) {
-        return this.request('POST', '/usage-records', data);
-    },
-
-    getUsageRecords(equipmentId = '', isAbnormal = '') {
-        let params = new URLSearchParams();
-        if (equipmentId) params.append('equipment_id', equipmentId);
-        if (isAbnormal) params.append('is_abnormal', isAbnormal);
-        const query = params.toString();
-        return this.request('GET', `/usage-records${query ? '?' + query : ''}`);
-    },
-
-    markAbnormal(id, isAbnormal, abnormalNote = '') {
-        return this.request('PUT', `/usage-records/${id}/abnormal`, {
-            is_abnormal: isAbnormal,
-            abnormal_note: abnormalNote
-        });
-    },
-
-    releaseEquipment(recordId) {
-        return this.request('PUT', `/usage-records/${recordId}/release`);
+class Api {
+    constructor() {
+        this.token = localStorage.getItem('token');
     }
-};
+
+    setToken(token) {
+        this.token = token;
+        localStorage.setItem('token', token);
+    }
+
+    clearToken() {
+        this.token = null;
+        localStorage.removeItem('token');
+    }
+
+    async request(path, options = {}) {
+        const headers = { 'Content-Type': 'application/json' };
+        if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
+
+        const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '请求失败');
+        return data;
+    }
+
+    // Auth
+    login(username, password) {
+        return this.request('/auth/login', {
+            method: 'POST',
+            body: JSON.stringify({ username, password })
+        });
+    }
+
+    register(username, email, password, display_name) {
+        return this.request('/auth/register', {
+            method: 'POST',
+            body: JSON.stringify({ username, email, password, display_name })
+        });
+    }
+
+    getMe() { return this.request('/auth/me'); }
+
+    // Projects
+    getProjects(page = 1) {
+        return this.request(`/projects?page=${page}`);
+    }
+
+    createProject(name, description) {
+        return this.request('/projects', {
+            method: 'POST',
+            body: JSON.stringify({ name, description })
+        });
+    }
+
+    getProject(id) { return this.request(`/projects/${id}`); }
+
+    updateProject(id, data) {
+        return this.request(`/projects/${id}`, {
+            method: 'PUT',
+            body: JSON.stringify(data)
+        });
+    }
+
+    addMember(projectId, username, role = 'member') {
+        return this.request(`/projects/${projectId}/members`, {
+            method: 'POST',
+            body: JSON.stringify({ username, role })
+        });
+    }
+
+    removeMember(projectId, userId) {
+        return this.request(`/projects/${projectId}/members/${userId}`, { method: 'DELETE' });
+    }
+
+    getProgress(projectId) {
+        return this.request(`/projects/${projectId}/progress`);
+    }
+
+    // Tasks
+    getProjectTasks(projectId, params = {}) {
+        const query = new URLSearchParams(params).toString();
+        return this.request(`/projects/${projectId}/tasks?${query}`);
+    }
+
+    getMyTasks(params = {}) {
+        const query = new URLSearchParams(params).toString();
+        return this.request(`/tasks/my?${query}`);
+    }
+
+    createTask(projectId, data) {
+        return this.request(`/projects/${projectId}/tasks`, {
+            method: 'POST',
+            body: JSON.stringify(data)
+        });
+    }
+
+    getTask(id) { return this.request(`/tasks/${id}`); }
+
+    updateTask(id, data) {
+        return this.request(`/tasks/${id}`, {
+            method: 'PUT',
+            body: JSON.stringify(data)
+        });
+    }
+
+    deleteTask(id) {
+        return this.request(`/tasks/${id}`, { method: 'DELETE' });
+    }
+
+    getTaskLogs(taskId, page = 1) {
+        return this.request(`/tasks/${taskId}/logs?page=${page}`);
+    }
+
+    // Users
+    searchUsers(q) {
+        return this.request(`/users/search?q=${encodeURIComponent(q)}`);
+    }
+
+    // Admin
+    adminGetUsers(params = {}) {
+        const query = new URLSearchParams(params).toString();
+        return this.request(`/admin/users?${query}`);
+    }
+
+    adminCreateUser(data) {
+        return this.request('/admin/users', {
+            method: 'POST',
+            body: JSON.stringify(data)
+        });
+    }
+
+    adminSetRole(userId, role) {
+        return this.request(`/admin/users/${userId}/role`, {
+            method: 'PUT',
+            body: JSON.stringify({ role })
+        });
+    }
+
+    adminDeleteUser(userId) {
+        return this.request(`/admin/users/${userId}`, { method: 'DELETE' });
+    }
+
+    adminGetStats() {
+        return this.request('/admin/stats');
+    }
+}
+
+const api = new Api();
